@@ -1,4 +1,4 @@
-name: Nov 29 Live Edge 12pm Read Only
+name: Nov 29 Live Edge Fresh Refresh 2
 on:
   push:
     branches: [agent-week6-check-20261017]
