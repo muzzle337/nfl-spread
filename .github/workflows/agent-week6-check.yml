@@ -1,4 +1,4 @@
-name: Nov29 Early Finals Audit 1795986516662
+name: Week12 Early Finals Later Refresh
 on:
   push:
     branches: [agent-week6-check-20261017]
