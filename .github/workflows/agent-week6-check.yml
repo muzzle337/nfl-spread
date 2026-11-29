@@ -1,27 +1,42 @@
-name: Week 12 Tier Trend and Pool Picks Refresh
+name: Week 12 Live Edge Read-only Snapshot
 on:
   push:
     branches: [agent-week6-check-20261017]
 permissions:
   contents: read
 jobs:
-  refresh:
+  capture:
     runs-on: ubuntu-latest
     steps:
-      - name: Read week 12 production Brain and trend history
+      - name: Timestamp ESPN games and Week 12 Brain
         run: |
           date -u "+CAPTURE_UTC %Y-%m-%dT%H:%M:%SZ"
-          curl -fsSL --max-time 26 --retry 1 'https://nfl-spread-api.sanro4.workers.dev/api/analyst/weekly-pack?season=2026&week=12' -o p.json
+          curl -fsSL --retry 1 --max-time 18 'https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard?dates=20261129&limit=50' -o scores.json
+          curl -fsSL --retry 1 --max-time 25 'https://nfl-spread-api.sanro4.workers.dev/api/analyst/weekly-pack?season=2026&week=12' -o pack.json
           python - <<'PY'
           import json
-          p=json.load(open('p.json'))
-          f=p.get('freshness',{})
-          print('META',json.dumps({'generated':p.get('generatedAt'),'freshness':{k:{'status':v.get('status'),'at':v.get('updatedAt')} for k,v in f.get('sources',{}).items()}},separators=(',',':')))
-          pulse=(p.get('dashboard') or {}).get('seasonPulse') or {}
-          for k,a in pulse.get('momentum',{}).items():
-            print('TIER',json.dumps({'key':k,'overall':pulse.get('buckets',{}).get(k),'weeks':[{'week':x.get('week'),'wins':x.get('weekly',{}).get('wins'),'losses':x.get('weekly',{}).get('losses'),'pushes':x.get('weekly',{}).get('pushes')} for x in a if x.get('week',0)>=8]},separators=(',',':')))
-          for g in (p.get('outlooks') or {}).get('games',[]):
-            ev=(g.get('history') or {}).get('evidence') or []
-            m=g.get('movement') or {};s=g.get('spread') or {}
-            print('GAME',json.dumps({'away':g.get('awayTeam'),'home':g.get('homeTeam'),'spread':s.get('away'),'category':g.get('classification'),'winAway':(g.get('market') or {}).get('awayWinPct'),'tierPick':s.get('projectedTeam'),'tierRate':s.get('coverRate'),'grade':s.get('grade'),'first':m.get('firstCapturedAwaySpread'),'current':m.get('currentAwaySpread'),'marketAlign':m.get('marketAlignment'),'hist':[{'team':v.get('team'),'label':v.get('label'),'rate':v.get('coverPct'),'games':v.get('games'),'relation':v.get('relationship')} for v in ev]},separators=(',',':')))
+          d=json.load(open('scores.json'));p=json.load(open('pack.json'))
+          print('META',json.dumps({'generated':p.get('generatedAt'),'freshness':{k:{'status':v.get('status'),'updatedAt':v.get('updatedAt')} for k,v in p.get('freshness',{}).get('sources',{}).items()},'completed':p.get('results',{}).get('completedGames')},separators=(',',':')))
+          for e in d.get('events',[]):
+            c=e.get('competitions',[{}])[0];s=e.get('status',{});sit=c.get('situation') or {}
+            print('GAME',json.dumps({'id':e.get('id'),'name':e.get('name'),'state':s.get('type',{}).get('detail'),'teams':[{'team':t.get('team',{}).get('abbreviation'),'score':t.get('score'),'side':t.get('homeAway')} for t in c.get('competitors',[])],'possession':sit.get('possession'),'down':sit.get('downDistanceText'),'last':(sit.get('lastPlay') or {}).get('text'),'prob':(sit.get('lastPlay') or {}).get('probability')},separators=(',',':'))[:1000])
+          games=p.get('outlooks',{}).get('games',[])
+          for g in games:
+            print('BRAIN',json.dumps({'away':g.get('awayTeam'),'home':g.get('homeTeam'),'spread':g.get('spread'),'market':g.get('market'),'movement':{'open':(g.get('movement') or {}).get('firstCapturedAwaySpread'),'current':(g.get('movement') or {}).get('currentAwaySpread')},'history':(g.get('history') or {}).get('evidenceSummary')},separators=(',',':'))[:750])
+          PY
+          for id in $(python - <<'PY'
+          import json
+          d=json.load(open('scores.json'))
+          print(' '.join(e['id'] for e in d.get('events',[]) if e.get('status',{}).get('type',{}).get('state')=='in'))
+          PY
+          ); do curl -fsSL --max-time 13 "https://site.api.espn.com/apis/site/v2/sports/football/nfl/summary?event=$id" -o "$id.json" || continue; done
+          python - <<'PY'
+          import json,glob
+          for f in glob.glob('401*.json'):
+            d=json.load(open(f));bs=d.get('boxscore',{})
+            for t in bs.get('teams',[]):
+              s={v.get('name'):v.get('displayValue') for v in t.get('statistics',[])}
+              print('TEAM',json.dumps({'id':f[:9],'team':t.get('team',{}).get('abbreviation'),'stats':{k:s.get(k) for k in ('totalYards','yardsPerPlay','firstDowns','thirdDownEff','netPassingYards','rushingYards','turnovers','interceptions','sacksYardsLost','redZoneAttempts','totalPenaltiesYards','possessionTime')}},separators=(',',':')))
+            for dr in (d.get('drives') or {}).get('previous',[])[-3:]:
+              print('DRIVE',json.dumps({'id':f[:9],'team':(dr.get('team') or {}).get('abbreviation'),'result':dr.get('displayResult'),'description':dr.get('description')},separators=(',',':')))
           PY
