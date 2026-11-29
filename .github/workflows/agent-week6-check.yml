@@ -1,4 +1,4 @@
-name: Week12 Early Finals Later Refresh
+name: Afternoon Live Edge Nov29 1402 PT
 on:
   push:
     branches: [agent-week6-check-20261017]
