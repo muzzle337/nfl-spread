@@ -1,42 +1,42 @@
-name: Week 12 Live Edge Read-only Snapshot
+name: Spread Opening-Line Accuracy Audit
 on:
   push:
     branches: [agent-week6-check-20261017]
 permissions:
   contents: read
 jobs:
-  capture:
+  audit:
     runs-on: ubuntu-latest
     steps:
-      - name: Timestamp ESPN games and Week 12 Brain
+      - name: Compare opening lines with final margins Week 8-12
         run: |
           date -u "+CAPTURE_UTC %Y-%m-%dT%H:%M:%SZ"
-          curl -fsSL --retry 1 --max-time 18 'https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard?dates=20261129&limit=50' -o scores.json
-          curl -fsSL --retry 1 --max-time 25 'https://nfl-spread-api.sanro4.workers.dev/api/analyst/weekly-pack?season=2026&week=12' -o pack.json
+          for w in 8 9 10 11 12; do curl -fsSL --max-time 25 --retry 1 "https://nfl-spread-api.sanro4.workers.dev/api/analyst/weekly-pack?season=2026&week=$w" -o "w$w.json" || true; done
           python - <<'PY'
-          import json
-          d=json.load(open('scores.json'));p=json.load(open('pack.json'))
-          print('META',json.dumps({'generated':p.get('generatedAt'),'freshness':{k:{'status':v.get('status'),'updatedAt':v.get('updatedAt')} for k,v in p.get('freshness',{}).get('sources',{}).items()},'completed':p.get('results',{}).get('completedGames')},separators=(',',':')))
-          for e in d.get('events',[]):
-            c=e.get('competitions',[{}])[0];s=e.get('status',{});sit=c.get('situation') or {}
-            print('GAME',json.dumps({'id':e.get('id'),'name':e.get('name'),'state':s.get('type',{}).get('detail'),'teams':[{'team':t.get('team',{}).get('abbreviation'),'score':t.get('score'),'side':t.get('homeAway')} for t in c.get('competitors',[])],'possession':sit.get('possession'),'down':sit.get('downDistanceText'),'last':(sit.get('lastPlay') or {}).get('text'),'prob':(sit.get('lastPlay') or {}).get('probability')},separators=(',',':'))[:1000])
-          games=p.get('outlooks',{}).get('games',[])
-          for g in games:
-            print('BRAIN',json.dumps({'away':g.get('awayTeam'),'home':g.get('homeTeam'),'spread':g.get('spread'),'market':g.get('market'),'movement':{'open':(g.get('movement') or {}).get('firstCapturedAwaySpread'),'current':(g.get('movement') or {}).get('currentAwaySpread')},'history':(g.get('history') or {}).get('evidenceSummary')},separators=(',',':'))[:750])
-          PY
-          for id in $(python - <<'PY'
-          import json
-          d=json.load(open('scores.json'))
-          print(' '.join(e['id'] for e in d.get('events',[]) if e.get('status',{}).get('type',{}).get('state')=='in'))
-          PY
-          ); do curl -fsSL --max-time 13 "https://site.api.espn.com/apis/site/v2/sports/football/nfl/summary?event=$id" -o "$id.json" || continue; done
-          python - <<'PY'
-          import json,glob
-          for f in glob.glob('401*.json'):
-            d=json.load(open(f));bs=d.get('boxscore',{})
-            for t in bs.get('teams',[]):
-              s={v.get('name'):v.get('displayValue') for v in t.get('statistics',[])}
-              print('TEAM',json.dumps({'id':f[:9],'team':t.get('team',{}).get('abbreviation'),'stats':{k:s.get(k) for k in ('totalYards','yardsPerPlay','firstDowns','thirdDownEff','netPassingYards','rushingYards','turnovers','interceptions','sacksYardsLost','redZoneAttempts','totalPenaltiesYards','possessionTime')}},separators=(',',':')))
-            for dr in (d.get('drives') or {}).get('previous',[])[-3:]:
-              print('DRIVE',json.dumps({'id':f[:9],'team':(dr.get('team') or {}).get('abbreviation'),'result':dr.get('displayResult'),'description':dr.get('description')},separators=(',',':')))
+          import json,os,statistics,collections
+          allrows=[]
+          for w in (8,9,10,11,12):
+            if not os.path.exists('w%d.json'%w):continue
+            p=json.load(open('w%d.json'%w))
+            results={g.get('id'):g for g in (p.get('results') or {}).get('games',[])}
+            rows=[]
+            for g in (p.get('outlooks') or {}).get('games',[]):
+              r=results.get(g.get('gameId')) or {}
+              if r.get('status')!='COMPLETED':continue
+              a,h=r.get('awayScore'),r.get('homeScore')
+              if not isinstance(a,(int,float)) or not isinstance(h,(int,float)):continue
+              m=g.get('movement') or {}
+              opening=m.get('firstCapturedAwaySpread')
+              current=(g.get('spread') or {}).get('away')
+              if not isinstance(opening,(int,float)):continue
+              margin=a-h
+              atsdelta=margin+opening
+              abserror=abs(atsdelta)
+              row={'w':w,'match':g.get('awayTeam','').split(' ')[-1]+'@'+g.get('homeTeam','').split(' ')[-1],'openingAway':opening,'final':str(a)+'-'+str(h),'marginAway':margin,'distance':round(abserror,1),'ats':('AWAY' if atsdelta>0 else 'HOME' if atsdelta<0 else 'PUSH'),'move':None if current is None else round(current-opening,1),'type':('awayFav' if opening<0 else 'homeFav' if opening>0 else 'pk'),'absOpening':abs(opening)}
+              rows.append(row);allrows.append(row)
+            print('WEEK',json.dumps({'week':w,'completed':len(rows),'resultsCompleted':(p.get('results') or {}).get('completedGames'),'within1':sum(x['distance']<=1 for x in rows),'within3':sum(x['distance']<=3 for x in rows),'within7':sum(x['distance']<=7 for x in rows),'within10':sum(x['distance']<=10 for x in rows),'meanAbsolute':round(statistics.mean(x['distance'] for x in rows),2) if rows else None,'medianAbsolute':statistics.median(x['distance'] for x in rows) if rows else None,'missingFirst':sum(1 for g in (p.get('outlooks') or {}).get('games',[]) if results.get(g.get('gameId'),{}).get('status')=='COMPLETED')-len(rows)},separators=(',',':')))
+            for row in rows:print('GAME',json.dumps(row,separators=(',',':')))
+          for name,rows in [('ALL',allrows),('W8-11',[x for x in allrows if x['w']<=11]),('W10-11',[x for x in allrows if x['w']>=10 and x['w']<=11]),('AWAY_FAVORITE',[x for x in allrows if x['type']=='awayFav']),('HOME_FAVORITE',[x for x in allrows if x['type']=='homeFav']),('SMALL_SPREAD',[x for x in allrows if x['absOpening']<=3]),('MED_SPREAD',[x for x in allrows if 3<x['absOpening']<=7]),('LARGE_SPREAD',[x for x in allrows if x['absOpening']>7])]:
+            if not rows:continue
+            print('SUMMARY',json.dumps({'name':name,'n':len(rows),'within1':sum(x['distance']<=1 for x in rows),'within3':sum(x['distance']<=3 for x in rows),'within7':sum(x['distance']<=7 for x in rows),'within10':sum(x['distance']<=10 for x in rows),'mean':round(statistics.mean(x['distance'] for x in rows),2),'median':statistics.median(x['distance'] for x in rows),'sd':round(statistics.stdev(x['distance'] for x in rows),2) if len(rows)>1 else None},separators=(',',':')))
           PY
