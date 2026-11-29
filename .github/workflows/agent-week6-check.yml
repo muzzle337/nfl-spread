@@ -1,30 +1,34 @@
-name: Witching Hour Nov29 Live Read
+name: Nov 29 Live Edge 12pm Read Only
 on:
   push:
     branches: [agent-week6-check-20261017]
 permissions:
   contents: read
 jobs:
-  read:
+  capture:
     runs-on: ubuntu-latest
     steps:
-      - name: ESPN fresh scoreboard and game stats
+      - name: ESPN live and production brain snapshot
         run: |
           date -u "+CAPTURE_UTC %Y-%m-%dT%H:%M:%SZ"
-          curl -fsSL --max-time 14 'https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard?dates=20261129&limit=50' -o scores.json
+          curl -fsSL --max-time 15 'https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard?dates=20261129&limit=50' -o s.json
+          curl -fsSL --max-time 20 'https://nfl-spread-api.sanro4.workers.dev/api/analyst/weekly-pack?season=2026&week=12' -o p.json
           python - <<'PY'
           import json
-          d=json.load(open('scores.json'))
+          d=json.load(open('s.json'));p=json.load(open('p.json'))
+          print('BRAINMETA',json.dumps({'generated':p.get('generatedAt'),'freshness':{k:{'at':v.get('updatedAt'),'status':v.get('status')} for k,v in p.get('freshness',{}).get('sources',{}).items()}},separators=(',',':')))
           for e in d.get('events',[]):
             c=e['competitions'][0];s=e['status'];sit=c.get('situation') or {};last=sit.get('lastPlay') or {}
-            if s.get('type',{}).get('state')=='pre':continue
-            print('GAME',json.dumps({'id':e['id'],'state':s['type'].get('detail'),'teams':[{'team':t['team']['abbreviation'],'score':t.get('score'),'side':t.get('homeAway')} for t in c.get('competitors',[])],'possession':sit.get('possession'),'down':sit.get('downDistanceText'),'last':last.get('text'),'wp':last.get('probability')},separators=(',',':'))[:1000])
+            print('GAME',json.dumps({'id':e['id'],'state':s['type'].get('detail'),'phase':s['type'].get('state'),'teams':[{'team':t['team']['abbreviation'],'score':t.get('score'),'side':t.get('homeAway'),'teamid':t['team']['id']} for t in c.get('competitors',[])],'poss':sit.get('possession'),'down':sit.get('downDistanceText'),'last':last.get('text'),'wp':last.get('probability')},separators=(',',':'))[:1150])
+          for g in p.get('outlooks',{}).get('games',[]):
+            m=g.get('movement') or {};s=g.get('spread') or {}
+            print('BRAIN',json.dumps({'game':g.get('awayTeam')+'@'+g.get('homeTeam'),'open':m.get('firstCapturedAwaySpread'),'stored':s.get('away'),'tier':g.get('classification'),'record':s.get('record'),'pick':s.get('projectedTeam')},separators=(',',':'))[:600])
           PY
           for id in $(python - <<'PY'
           import json
-          d=json.load(open('scores.json'));print(' '.join(x['id'] for x in d.get('events',[]) if x.get('status',{}).get('type',{}).get('state')=='in'))
+          d=json.load(open('s.json'));print(' '.join(x['id'] for x in d.get('events',[]) if x.get('status',{}).get('type',{}).get('state')=='in'))
           PY
-          ); do curl -fsSL --max-time 13 "https://site.api.espn.com/apis/site/v2/sports/football/nfl/summary?event=$id" -o "$id.json" || true; done
+          ); do curl -fsSL --max-time 14 "https://site.api.espn.com/apis/site/v2/sports/football/nfl/summary?event=$id" -o "$id.json" || true; done
           python - <<'PY'
           import json,glob
           for f in glob.glob('401*.json'):
@@ -32,4 +36,6 @@ jobs:
             for t in d.get('boxscore',{}).get('teams',[]):
               s={x['name']:x.get('displayValue') for x in t.get('statistics',[])}
               print('TEAM',json.dumps({'id':f[:9],'team':t['team']['abbreviation'],'stats':{k:s.get(k) for k in ['totalYards','yardsPerPlay','firstDowns','thirdDownEff','netPassingYards','rushingYards','interceptions','turnovers','redZoneAttempts','sacksYardsLost','possessionTime']}},separators=(',',':')))
+            for dr in (d.get('drives') or {}).get('previous',[])[-2:]:
+              print('DRIVE',json.dumps({'id':f[:9],'team':(dr.get('team') or {}).get('abbreviation'),'result':dr.get('displayResult'),'description':dr.get('description')},separators=(',',':')))
           PY
